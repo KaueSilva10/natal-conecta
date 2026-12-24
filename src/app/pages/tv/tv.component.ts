@@ -846,13 +846,13 @@ interface CountdownState {
                     }
 
                     <div class="pt-4 flex items-center justify-center gap-3 flex-wrap">
-                      @if (!audio.isPlayingMidnightSong()) {
+                      @if (audio.audioBlockedByBrowser() || !audio.isPlayingMidnightSong()) {
                         <button
                           type="button"
                           (click)="replayMidnightMusic()"
-                          class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#F5D77A] to-[#D4AF37] text-[#0F172A] font-extrabold text-sm cursor-pointer shadow-lg"
+                          class="px-6 py-3.5 rounded-2xl bg-gradient-to-r from-[#F5D77A] via-[#D4AF37] to-[#E5C158] text-[#0F172A] font-extrabold text-base cursor-pointer shadow-2xl shadow-[#D4AF37]/40 animate-bounce"
                         >
-                          🔔 Tocar “Sino de Belém” Agora
+                          🔊 Clique para Tocar “Sino de Belém” Agora!
                         </button>
                       } @else {
                         <span class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#0B3D2E]/80 border border-[#D4AF37]/50 text-xs font-bold text-[#F5D77A]">
@@ -899,6 +899,7 @@ export class TvComponent implements OnInit, OnDestroy {
   private lastView: string | null = null;
   private lastGameStatus: string | null = null;
   private lastParticipantCount = 0;
+  private midnightAutoTriggered = false;
 
   readonly featuredPhoto = computed(() =>
     this.sb.approvedPhotos().find((p) => p.is_featured) ?? null
@@ -1032,8 +1033,16 @@ export class TvComponent implements OnInit, OnDestroy {
 
       // Dispara automaticamente "Sino de Belém" assim que virar meia-noite de 25/12!
       const room = this.sb.room();
-      if (room && !room.midnight_triggered && now.getHours() === 0 && now.getMinutes() < 5) {
+      if (
+        room &&
+        !room.midnight_triggered &&
+        !this.midnightAutoTriggered &&
+        now.getHours() === 0 &&
+        now.getMinutes() < 5
+      ) {
+        this.midnightAutoTriggered = true;
         this.sb.triggerMidnight();
+        this.startMidnightCelebration(room.custom_audio_url);
       }
       return;
     }
@@ -1095,9 +1104,9 @@ export class TvComponent implements OnInit, OnDestroy {
     }
   }
 
-  replayMidnightMusic(): void {
-    this.audio.unlock();
-    this.audio.playSinoDeBelem(this.sb.room()?.custom_audio_url);
+  async replayMidnightMusic(): Promise<void> {
+    await this.audio.unlock(false);
+    await this.audio.playSinoDeBelem(this.sb.room()?.custom_audio_url);
   }
 
   launchFireworksBurst(): void {
@@ -1117,9 +1126,12 @@ export class TvComponent implements OnInit, OnDestroy {
     confetti({ particleCount: 95, angle: 120, spread: 70, origin: { x: 1, y: 0.7 }, colors });
   }
 
-  handleAudioButton(): void {
+  async handleAudioButton(): Promise<void> {
     if (!this.audio.isUnlocked()) {
-      this.audio.unlock();
+      const ok = await this.audio.unlock(true);
+      if (ok && this.sb.room()?.active_view === 'midnight') {
+        await this.audio.playSinoDeBelem(this.sb.room()?.custom_audio_url);
+      }
     } else {
       this.audio.toggleMute();
     }

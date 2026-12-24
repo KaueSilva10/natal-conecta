@@ -21,6 +21,7 @@ const NOTE: Record<string, number> = {
   E5: 659.25,
   F5: 698.46,
   G5: 783.99,
+  A5: 880.0,
 };
 
 // Melodia tradicional de "Sino de Belém" (Jingle Bells) — Refrão + Estrofe
@@ -125,7 +126,7 @@ const SINO_DE_BELEM_MELODY: MelodyNote[] = [
   { freq: NOTE['G5'], startBeat: 117, beats: 1 },
   { freq: NOTE['G5'], startBeat: 118, beats: 1 },
   { freq: NOTE['G5'], startBeat: 119, beats: 1 },
-  { freq: NOTE['A4'] * 2, startBeat: 120, beats: 1 },
+  { freq: NOTE['A5'], startBeat: 120, beats: 1 },
   { freq: NOTE['G5'], startBeat: 121, beats: 1 },
   { freq: NOTE['F5'], startBeat: 122, beats: 1 },
   { freq: NOTE['D5'], startBeat: 123, beats: 1 },
@@ -135,14 +136,37 @@ const SINO_DE_BELEM_MELODY: MelodyNote[] = [
 @Injectable({ providedIn: 'root' })
 export class AudioService {
   private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
   private customAudio: HTMLAudioElement | null = null;
   private scheduledTimers: number[] = [];
+  private activeNodes: AudioScheduledSourceNode[] = [];
   private lyricInterval: number | null = null;
+  private pendingMidnightAudioUrl: string | null | undefined = undefined;
+  private wantsMidnightSong = false;
 
   readonly isUnlocked = signal(false);
   readonly isPlayingMidnightSong = signal(false);
+  readonly audioBlockedByBrowser = signal(false);
   readonly currentLyricIndex = signal(0);
   readonly isMuted = signal(false);
+
+  constructor() {
+    this.installAutoUnlockListeners();
+  }
+
+  /** Desbloqueia o áudio automaticamente no primeiro clique, toque ou tecla na TV */
+  private installAutoUnlockListeners(): void {
+    if (typeof window === 'undefined') return;
+    const onUserGesture = () => {
+      this.unlock(false).then((ok) => {
+        if (ok && this.wantsMidnightSong && !this.isPlayingMidnightSong() && !this.isMuted()) {
+          this.playSinoDeBelem(this.pendingMidnightAudioUrl);
+        }
+      });
+    };
+    window.addEventListener('pointerdown', onUserGesture, { passive: true });
+    window.addEventListener('keydown', onUserGesture, { passive: true });
+  }
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -152,26 +176,43 @@ export class AudioService {
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
         this.ctx = new AudioCtx();
+        const compressor = this.ctx.createDynamicsCompressor();
+        compressor.threshold.setValueAtTime(-14, this.ctx.currentTime);
+        compressor.ratio.setValueAtTime(4, this.ctx.currentTime);
+        this.masterGain = this.ctx.createGain();
+        this.masterGain.gain.setValueAtTime(1.0, this.ctx.currentTime);
+        this.masterGain.connect(compressor);
+        compressor.connect(this.ctx.destination);
       }
-    }
-    if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
     }
     if (this.ctx && this.ctx.state === 'running') {
       this.isUnlocked.set(true);
+      this.audioBlockedByBrowser.set(false);
     }
     return this.ctx;
   }
 
-  unlock(): void {
+  async unlock(playChime = true): Promise<boolean> {
     const ctx = this.ensureContext();
-    if (!ctx) return;
-    ctx.resume().then(() => {
-      this.isUnlocked.set(true);
-      this.playBellNote(NOTE['C5'], 0.08, 0.25);
-      this.playBellNote(NOTE['E5'], 0.08, 0.25, 0.09);
-      this.playBellNote(NOTE['G5'], 0.08, 0.35, 0.18);
-    }).catch(() => {});
+    if (!ctx) return false;
+    try {
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+      const running = ctx.state === 'running';
+      this.isUnlocked.set(running);
+      if (running) {
+        this.audioBlockedByBrowser.set(false);
+        if (playChime && !this.isMuted() && !this.wantsMidnightSong) {
+          this.playBellNote(NOTE['C5'], 0.14, 0.25, 0);
+          this.playBellNote(NOTE['E5'], 0.14, 0.25, 0.09);
+          this.playBellNote(NOTE['G5'], 0.16, 0.35, 0.18);
+        }
+      }
+      return running;
+    } catch {
+      return false;
+    }
   }
 
   toggleMute(): void {
@@ -181,48 +222,77 @@ export class AudioService {
       this.customAudio.muted = next;
     }
     if (next) {
-      this.stopMidnightSong();
+      this.stopMidnightSong(false);
+    } else if (this.wantsMidnightSong) {
+      this.playSinoDeBelem(this.pendingMidnightAudioUrl);
     }
   }
 
   /** Toca "Sino de Belém" (áudio customizado se houver, senão sintetizador de sinos natalinos) */
-  playSinoDeBelem(customAudioUrl?: string | null): void {
+  async playSinoDeBelem(customAudioUrl?: string | null): Promise<void> {
+    this.wantsMidnightSong = true;
+    this.pendingMidnightAudioUrl = customAudioUrl;
+
     if (this.isMuted()) return;
-    this.stopMidnightSong();
-    this.isPlayingMidnightSong.set(true);
+    this.stopMidnightSong(false);
     this.currentLyricIndex.set(0);
 
-    const startTimeMs = Date.now();
-    this.startKaraokeSync(startTimeMs);
-
+    // 1. Tenta áudio customizado (MP3) se o Admin subiu um
     if (customAudioUrl && customAudioUrl.trim().length > 0) {
-      this.customAudio = new Audio(customAudioUrl);
-      this.customAudio.loop = true;
-      this.customAudio.volume = 0.85;
-      this.customAudio.play().catch(() => {
-        // Fallback para sintetizador se o áudio externo falhar
-        this.playSynthesizedSinoDeBelem();
-      });
-      return;
+      try {
+        this.customAudio = new Audio(customAudioUrl);
+        this.customAudio.loop = true;
+        this.customAudio.volume = 0.9;
+        await this.customAudio.play();
+        this.isPlayingMidnightSong.set(true);
+        this.audioBlockedByBrowser.set(false);
+        this.isUnlocked.set(true);
+        this.startKaraokeSync(Date.now());
+        return;
+      } catch {
+        this.customAudio = null;
+        // Continua para o sintetizador nativo abaixo
+      }
     }
 
-    this.playSynthesizedSinoDeBelem();
-  }
-
-  private playSynthesizedSinoDeBelem(): void {
+    // 2. Tenta sintetizador nativo de sinos (Web Audio API)
     const ctx = this.ensureContext();
     if (!ctx) return;
 
+    if (ctx.state === 'suspended') {
+      try {
+        await ctx.resume();
+      } catch {
+        // Navegador bloqueou autoplay sem clique prévio
+      }
+    }
+
+    // Verifica de verdade se o navegador liberou o áudio!
+    if (ctx.state !== 'running') {
+      this.isPlayingMidnightSong.set(false);
+      this.audioBlockedByBrowser.set(true);
+      // Mantém a letra visível pronta enquanto aguarda o clique
+      return;
+    }
+
+    this.isUnlocked.set(true);
+    this.audioBlockedByBrowser.set(false);
+    this.isPlayingMidnightSong.set(true);
+    this.startKaraokeSync(Date.now());
+    this.playSynthesizedSinoDeBelem(ctx);
+  }
+
+  private playSynthesizedSinoDeBelem(ctx: AudioContext): void {
     const bpm = 152;
     const secPerBeat = 60 / bpm;
     const totalBeats = 128;
     const loopDurationMs = totalBeats * secPerBeat * 1000;
 
     const schedulePass = () => {
-      if (!this.isPlayingMidnightSong() || this.isMuted()) return;
-      const now = ctx.currentTime + 0.05;
+      if (!this.isPlayingMidnightSong() || this.isMuted() || ctx.state !== 'running') return;
+      const now = ctx.currentTime + 0.06;
 
-      // Acordes de acompanhamento suave
+      // Acordes de acompanhamento natalino caloroso
       const chords: Array<{ beat: number; freqs: number[] }> = [
         { beat: 0, freqs: [NOTE['C4'], NOTE['E4'], NOTE['G4']] },
         { beat: 8, freqs: [NOTE['C4'], NOTE['E4'], NOTE['G4']] },
@@ -246,15 +316,15 @@ export class AudioService {
 
       for (const chord of chords) {
         for (const f of chord.freqs) {
-          this.schedulePadNote(ctx, f, now + chord.beat * secPerBeat, secPerBeat * 4, 0.04);
+          this.schedulePadNote(ctx, f, now + chord.beat * secPerBeat, secPerBeat * 4, 0.08);
         }
       }
 
-      // Melodia em timbre de sino cristalino
+      // Melodia principal em timbre de sino cristalino forte e nítido
       for (const n of SINO_DE_BELEM_MELODY) {
         const startAt = now + n.startBeat * secPerBeat;
         const duration = n.beats * secPerBeat * 0.92;
-        this.scheduleBellAt(ctx, n.freq, startAt, duration, 0.18);
+        this.scheduleBellAt(ctx, n.freq, startAt, duration, 0.34);
       }
 
       // Loop suave enquanto estiver na tela de meia-noite
@@ -284,15 +354,28 @@ export class AudioService {
         }
       }
       this.currentLyricIndex.set(idx);
-    }, 200);
+    }, 180);
   }
 
-  stopMidnightSong(): void {
+  stopMidnightSong(clearIntent = true): void {
+    if (clearIntent) {
+      this.wantsMidnightSong = false;
+      this.audioBlockedByBrowser.set(false);
+    }
     this.isPlayingMidnightSong.set(false);
     for (const t of this.scheduledTimers) {
       window.clearTimeout(t);
     }
     this.scheduledTimers = [];
+    for (const node of this.activeNodes) {
+      try {
+        node.stop();
+        node.disconnect();
+      } catch {
+        // já finalizado
+      }
+    }
+    this.activeNodes = [];
     if (this.lyricInterval !== null) {
       window.clearInterval(this.lyricInterval);
       this.lyricInterval = null;
@@ -311,8 +394,10 @@ export class AudioService {
     duration: number,
     volume: number
   ): void {
+    const dest = this.masterGain ?? ctx.destination;
     const osc1 = ctx.createOscillator();
     const osc2 = ctx.createOscillator();
+    const osc3 = ctx.createOscillator();
     const gain = ctx.createGain();
 
     osc1.type = 'triangle';
@@ -321,22 +406,35 @@ export class AudioService {
     osc2.type = 'sine';
     osc2.frequency.setValueAtTime(freq * 2, startTime);
 
+    osc3.type = 'sine';
+    osc3.frequency.setValueAtTime(freq * 3, startTime);
+
     const osc2Gain = ctx.createGain();
-    osc2Gain.gain.setValueAtTime(0.28, startTime);
+    osc2Gain.gain.setValueAtTime(0.32, startTime);
+
+    const osc3Gain = ctx.createGain();
+    osc3Gain.gain.setValueAtTime(0.12, startTime);
 
     gain.gain.setValueAtTime(0.0001, startTime);
     gain.gain.exponentialRampToValueAtTime(volume, startTime + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + Math.max(duration, 0.35) + 0.35);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + Math.max(duration, 0.35) + 0.4);
 
     osc1.connect(gain);
     osc2.connect(osc2Gain);
     osc2Gain.connect(gain);
-    gain.connect(ctx.destination);
+    osc3.connect(osc3Gain);
+    osc3Gain.connect(gain);
+    gain.connect(dest);
 
     osc1.start(startTime);
     osc2.start(startTime);
-    osc1.stop(startTime + duration + 0.45);
-    osc2.stop(startTime + duration + 0.45);
+    osc3.start(startTime);
+    const stopAt = startTime + duration + 0.48;
+    osc1.stop(stopAt);
+    osc2.stop(stopAt);
+    osc3.stop(stopAt);
+
+    this.activeNodes.push(osc1, osc2, osc3);
   }
 
   private schedulePadNote(
@@ -346,6 +444,7 @@ export class AudioService {
     duration: number,
     volume: number
   ): void {
+    const dest = this.masterGain ?? ctx.destination;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
@@ -356,42 +455,43 @@ export class AudioService {
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(dest);
     osc.start(startTime);
     osc.stop(startTime + duration + 0.1);
+    this.activeNodes.push(osc);
   }
 
-  playBellNote(freq: number, volume = 0.14, duration = 0.3, delaySec = 0): void {
+  playBellNote(freq: number, volume = 0.18, duration = 0.3, delaySec = 0): void {
     if (this.isMuted()) return;
     const ctx = this.ensureContext();
-    if (!ctx) return;
+    if (!ctx || ctx.state !== 'running') return;
     this.scheduleBellAt(ctx, freq, ctx.currentTime + delaySec, duration, volume);
   }
 
   playJoinChime(): void {
-    this.playBellNote(NOTE['E5'], 0.1, 0.25, 0);
-    this.playBellNote(NOTE['G5'], 0.12, 0.35, 0.1);
+    this.playBellNote(NOTE['E5'], 0.14, 0.25, 0);
+    this.playBellNote(NOTE['G5'], 0.16, 0.35, 0.1);
   }
 
   playDuelBell(): void {
-    this.playBellNote(NOTE['C5'], 0.15, 0.25, 0);
-    this.playBellNote(NOTE['E5'], 0.15, 0.25, 0.12);
-    this.playBellNote(NOTE['G5'], 0.18, 0.45, 0.24);
+    this.playBellNote(NOTE['C5'], 0.18, 0.25, 0);
+    this.playBellNote(NOTE['E5'], 0.18, 0.25, 0.12);
+    this.playBellNote(NOTE['G5'], 0.22, 0.45, 0.24);
   }
 
   playCorrectChime(): void {
-    this.playBellNote(NOTE['C5'], 0.14, 0.2, 0);
-    this.playBellNote(NOTE['E5'], 0.14, 0.2, 0.09);
-    this.playBellNote(NOTE['G5'], 0.16, 0.25, 0.18);
-    this.playBellNote(NOTE['C5'] * 2, 0.18, 0.45, 0.27);
+    this.playBellNote(NOTE['C5'], 0.16, 0.2, 0);
+    this.playBellNote(NOTE['E5'], 0.16, 0.2, 0.09);
+    this.playBellNote(NOTE['G5'], 0.18, 0.25, 0.18);
+    this.playBellNote(NOTE['C5'] * 2, 0.22, 0.45, 0.27);
   }
 
   playWrongTone(): void {
-    this.playBellNote(NOTE['D4'], 0.12, 0.25, 0);
-    this.playBellNote(NOTE['C4'], 0.12, 0.35, 0.15);
+    this.playBellNote(NOTE['D4'], 0.14, 0.25, 0);
+    this.playBellNote(NOTE['C4'], 0.14, 0.35, 0.15);
   }
 
   playCountdownTick(urgent = false): void {
-    this.playBellNote(urgent ? NOTE['G5'] : NOTE['C5'], urgent ? 0.12 : 0.06, 0.12, 0);
+    this.playBellNote(urgent ? NOTE['G5'] : NOTE['C5'], urgent ? 0.16 : 0.09, 0.12, 0);
   }
 }

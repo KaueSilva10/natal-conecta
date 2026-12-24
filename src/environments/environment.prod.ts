@@ -1,6 +1,6 @@
 export const environment = {
   production: true,
-  supabaseUrl: '',
-  supabaseAnonKey: '',
-  defaultRoomCode: 'NATAL2026',
+  supabaseUrl: "https://vsecxpxvhlsejmwbvijy.supabase.co",
+  supabaseAnonKey: "sb_publishable_zIuF-D1sEDYEQSFBlPyXmA_0hKTghBm",
+  defaultRoomCode: "NATAL2026",
 };

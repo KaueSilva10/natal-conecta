@@ -147,7 +147,8 @@ create index if not exists idx_photos_room_created on public.photos_messages(roo
 create or replace function public.increment_photo_like(photo_id uuid)
 returns void
 language plpgsql
-security definer
+security invoker
+set search_path = public
 as $$
 begin
   update public.photos_messages
@@ -155,6 +156,17 @@ begin
   where id = photo_id;
 end;
 $$;
+
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on table
+  public.rooms,
+  public.participants,
+  public.quiz_questions,
+  public.quiz_games,
+  public.quiz_answers,
+  public.photos_messages
+to anon, authenticated;
+grant execute on function public.increment_photo_like(uuid) to anon, authenticated;
 
 -- ----------------------------------------------------------------------------
 -- 8. ROW LEVEL SECURITY (RLS) - Acesso simplificado para festa sem cadastro
@@ -225,6 +237,12 @@ create policy "Public read natal-photos"
 drop policy if exists "Public upload natal-photos" on storage.objects;
 create policy "Public upload natal-photos"
   on storage.objects for insert
+  with check (bucket_id in ('natal-photos', 'natal-audio'));
+
+drop policy if exists "Public update natal-photos" on storage.objects;
+create policy "Public update natal-photos"
+  on storage.objects for update
+  using (bucket_id in ('natal-photos', 'natal-audio'))
   with check (bucket_id in ('natal-photos', 'natal-audio'));
 
 drop policy if exists "Public delete natal-photos" on storage.objects;

@@ -7,7 +7,7 @@ import { AudioService } from '../../services/audio.service';
 import { SnowOverlayComponent } from '../../components/snow-overlay/snow-overlay.component';
 import { ChristmasTreeComponent } from '../../components/christmas-tree/christmas-tree.component';
 import { SupabaseSetupComponent } from '../../components/supabase-setup/supabase-setup.component';
-import { QuizOption, SINO_DE_BELEM_LYRICS } from '../../models/natal.models';
+import { QuizOption } from '../../models/natal.models';
 
 interface CountdownState {
   days: number;
@@ -845,6 +845,14 @@ interface CountdownState {
                       </p>
                     }
 
+                    <!-- Barra de Progresso Dourada Sincronizada -->
+                    <div class="w-full h-1.5 rounded-full bg-[#0F172A]/70 overflow-hidden mt-3">
+                      <div
+                        class="h-full bg-gradient-to-r from-[#D4AF37] via-[#F5D77A] to-[#FFFDF7] transition-all duration-150"
+                        [style.width.%]="audio.playbackProgress()"
+                      ></div>
+                    </div>
+
                     <div class="pt-4 flex items-center justify-center gap-3 flex-wrap">
                       @if (audio.audioBlockedByBrowser() || !audio.isPlayingMidnightSong()) {
                         <button
@@ -917,10 +925,11 @@ export class TvComponent implements OnInit, OnDestroy {
   readonly teamBAnswered = computed(() => this.teamBAnswer() !== null);
 
   readonly visibleKaraokeLines = computed(() => {
+    const lyrics = this.audio.activeLyrics();
     const idx = this.audio.currentLyricIndex();
     const start = Math.max(0, idx - 1);
-    const end = Math.min(SINO_DE_BELEM_LYRICS.length, start + 4);
-    return SINO_DE_BELEM_LYRICS.slice(start, end).map((line, i) => ({
+    const end = Math.min(lyrics.length, start + 4);
+    return lyrics.slice(start, end).map((line, i) => ({
       index: start + i,
       text: line.text,
       isCurrent: start + i === idx,

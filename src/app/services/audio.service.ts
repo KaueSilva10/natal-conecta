@@ -1,5 +1,9 @@
 import { Injectable, signal } from '@angular/core';
-import { SINO_DE_BELEM_LYRICS } from '../models/natal.models';
+import {
+  KaraokeLine,
+  SINO_DE_BELEM_LYRICS,
+  SINO_DE_BELEM_SYNTH_LYRICS,
+} from '../models/natal.models';
 
 interface MelodyNote {
   freq: number;
@@ -148,6 +152,8 @@ export class AudioService {
   readonly isPlayingMidnightSong = signal(false);
   readonly audioBlockedByBrowser = signal(false);
   readonly currentLyricIndex = signal(0);
+  readonly activeLyrics = signal<KaraokeLine[]>(SINO_DE_BELEM_LYRICS);
+  readonly playbackProgress = signal(0);
   readonly isMuted = signal(false);
 
   constructor() {
@@ -237,25 +243,38 @@ export class AudioService {
     this.stopMidnightSong(false);
     this.currentLyricIndex.set(0);
 
-    // 1. Tenta áudio customizado (MP3) se o Admin subiu um
+    // 1. Tenta áudio customizado (MP3) se o Admin subiu um — sincronizado pelo currentTime real do áudio!
     if (customAudioUrl && customAudioUrl.trim().length > 0) {
       try {
-        this.customAudio = new Audio(customAudioUrl);
-        this.customAudio.loop = true;
-        this.customAudio.volume = 0.9;
-        await this.customAudio.play();
+        const audioEl = new Audio(customAudioUrl);
+        audioEl.loop = true;
+        audioEl.volume = 0.92;
+        this.customAudio = audioEl;
+        this.activeLyrics.set(SINO_DE_BELEM_LYRICS);
+
+        await audioEl.play();
         this.isPlayingMidnightSong.set(true);
         this.audioBlockedByBrowser.set(false);
         this.isUnlocked.set(true);
-        this.startKaraokeSync(Date.now());
+        this.startKaraokeSyncFromAudio(audioEl, SINO_DE_BELEM_LYRICS);
         return;
-      } catch {
+      } catch (err: unknown) {
+        const isNotAllowed =
+          err instanceof DOMException && err.name === 'NotAllowedError';
         this.customAudio = null;
-        // Continua para o sintetizador nativo abaixo
+        if (isNotAllowed) {
+          // Navegador bloqueou autoplay do MP3 antes do clique: aguarda clique sem cair no synth!
+          this.isPlayingMidnightSong.set(false);
+          this.audioBlockedByBrowser.set(true);
+          this.activeLyrics.set(SINO_DE_BELEM_LYRICS);
+          return;
+        }
+        // Outro erro (ex: URL indisponível): cai para o sintetizador nativo abaixo
       }
     }
 
     // 2. Tenta sintetizador nativo de sinos (Web Audio API)
+    this.activeLyrics.set(SINO_DE_BELEM_SYNTH_LYRICS);
     const ctx = this.ensureContext();
     if (!ctx) return;
 
@@ -271,14 +290,13 @@ export class AudioService {
     if (ctx.state !== 'running') {
       this.isPlayingMidnightSong.set(false);
       this.audioBlockedByBrowser.set(true);
-      // Mantém a letra visível pronta enquanto aguarda o clique
       return;
     }
 
     this.isUnlocked.set(true);
     this.audioBlockedByBrowser.set(false);
     this.isPlayingMidnightSong.set(true);
-    this.startKaraokeSync(Date.now());
+    this.startKaraokeSync(Date.now(), SINO_DE_BELEM_SYNTH_LYRICS);
     this.playSynthesizedSinoDeBelem(ctx);
   }
 
@@ -330,7 +348,7 @@ export class AudioService {
       // Loop suave enquanto estiver na tela de meia-noite
       const timer = window.setTimeout(() => {
         if (this.isPlayingMidnightSong() && !this.isMuted()) {
-          this.startKaraokeSync(Date.now());
+          this.startKaraokeSync(Date.now(), SINO_DE_BELEM_SYNTH_LYRICS);
           schedulePass();
         }
       }, loopDurationMs);
@@ -340,21 +358,49 @@ export class AudioService {
     schedulePass();
   }
 
-  private startKaraokeSync(startTimeMs: number): void {
+  /** Sincroniza letra diretamente pelo currentTime real do elemento HTMLAudioElement (precisão exata!) */
+  private startKaraokeSyncFromAudio(audioEl: HTMLAudioElement, lyrics: KaraokeLine[]): void {
     if (this.lyricInterval !== null) {
       window.clearInterval(this.lyricInterval);
     }
     this.currentLyricIndex.set(0);
-    this.lyricInterval = window.setInterval(() => {
-      const elapsedSec = (Date.now() - startTimeMs) / 1000;
+    this.playbackProgress.set(0);
+
+    const update = () => {
+      const t = audioEl.currentTime || 0;
+      const dur = audioEl.duration && isFinite(audioEl.duration) ? audioEl.duration : 153;
+      this.playbackProgress.set(Math.min(100, Math.max(0, (t / dur) * 100)));
+
       let idx = 0;
-      for (let i = 0; i < SINO_DE_BELEM_LYRICS.length; i++) {
-        if (elapsedSec >= SINO_DE_BELEM_LYRICS[i].timeSec) {
+      for (let i = 0; i < lyrics.length; i++) {
+        if (t >= lyrics[i].timeSec) {
           idx = i;
         }
       }
       this.currentLyricIndex.set(idx);
-    }, 180);
+    };
+
+    audioEl.addEventListener('timeupdate', update);
+    this.lyricInterval = window.setInterval(update, 100);
+  }
+
+  private startKaraokeSync(startTimeMs: number, lyrics: KaraokeLine[]): void {
+    if (this.lyricInterval !== null) {
+      window.clearInterval(this.lyricInterval);
+    }
+    this.currentLyricIndex.set(0);
+    this.playbackProgress.set(0);
+    this.lyricInterval = window.setInterval(() => {
+      const elapsedSec = (Date.now() - startTimeMs) / 1000;
+      this.playbackProgress.set(Math.min(100, (elapsedSec / 50.5) * 100));
+      let idx = 0;
+      for (let i = 0; i < lyrics.length; i++) {
+        if (elapsedSec >= lyrics[i].timeSec) {
+          idx = i;
+        }
+      }
+      this.currentLyricIndex.set(idx);
+    }, 120);
   }
 
   stopMidnightSong(clearIntent = true): void {

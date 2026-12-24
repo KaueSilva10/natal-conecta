@@ -1,6 +1,7 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import QRCode from 'qrcode';
 import { SupabaseService } from '../../services/supabase.service';
 import { SnowOverlayComponent } from '../../components/snow-overlay/snow-overlay.component';
 import { SupabaseSetupComponent } from '../../components/supabase-setup/supabase-setup.component';
@@ -79,19 +80,18 @@ const ADMIN_AUTH_KEY = 'natal_conecta_admin_ok';
               </div>
 
               <div class="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  (click)="toggleAdminQr()"
+                  class="px-3.5 py-2 rounded-xl glass-gold text-xs font-extrabold text-[#F5D77A] hover:brightness-110 transition cursor-pointer"
+                >
+                  📱 Abrir Admin no Celular (QR)
+                </button>
                 <a
                   routerLink="/"
-                  target="_blank"
                   class="px-3.5 py-2 rounded-xl glass-card text-xs font-bold text-[#F5D77A] hover:border-[#D4AF37] transition"
                 >
-                  📺 Abrir TV
-                </a>
-                <a
-                  routerLink="/entrar"
-                  target="_blank"
-                  class="px-3.5 py-2 rounded-xl glass-card text-xs font-bold text-[#FFFDF7] hover:border-[#FFFDF7]/40 transition"
-                >
-                  📱 Abrir Celular
+                  📺 Ir para Tela da TV
                 </a>
                 <button
                   type="button"
@@ -102,62 +102,101 @@ const ADMIN_AUTH_KEY = 'natal_conecta_admin_ok';
                 >
                   {{ sb.room()?.star_lit ? '⭐ Estrela Acesa' : '☆ Acender Estrela' }}
                 </button>
+                <button
+                  type="button"
+                  (click)="logout()"
+                  class="px-3 py-2 rounded-xl glass-card text-xs text-rose-200 hover:border-rose-400/50 cursor-pointer"
+                  title="Bloquear Painel"
+                >
+                  🔒
+                </button>
               </div>
             </div>
 
-            <!-- SELETOR RÁPIDO DO QUE APARECE NA TV -->
-            <div class="mt-4 glass-card rounded-2xl p-3 flex flex-wrap items-center gap-2">
-              <span class="text-xs font-bold uppercase tracking-wider text-[#D4AF37] px-2">Tela da TV:</span>
+            <!-- MODAL QR CODE PARA ABRIR O ADMIN NO CELULAR -->
+            @if (showAdminQr()) {
+              <div class="mt-4 glass-gold rounded-3xl p-5 flex flex-col sm:flex-row items-center gap-5 animate-pop-in">
+                <div class="bg-[#FFFDF7] p-2.5 rounded-2xl border-2 border-[#D4AF37] shrink-0">
+                  @if (adminQrDataUrl()) {
+                    <img [src]="adminQrDataUrl()" alt="QR Code do Painel Admin" class="w-40 h-40" />
+                  }
+                </div>
+                <div class="space-y-2 text-center sm:text-left flex-1">
+                  <div class="text-base font-extrabold text-[#F5D77A]">
+                    📱 Controle a TV pelo seu Celular!
+                  </div>
+                  <p class="text-xs text-[#FFFDF7]/85 leading-relaxed">
+                    1. Escaneie este QR Code com a câmera do seu celular.<br />
+                    2. Digite o PIN: <strong class="text-[#F5D77A] text-sm">{{ sb.room()?.admin_pin || '2512' }}</strong> (fica salvo no celular!).<br />
+                    3. Depois clique em <strong>“📺 Ir para Tela da TV”</strong> neste notebook e deixe em Tela Cheia na TV!
+                  </p>
+                  <div class="text-[11px] font-mono text-[#D4AF37] break-all">{{ adminUrl() }}</div>
+                </div>
+                <button
+                  type="button"
+                  (click)="showAdminQr.set(false)"
+                  class="px-3.5 py-2 rounded-xl glass-card text-xs font-bold cursor-pointer self-start"
+                >
+                  ✕ Fechar
+                </button>
+              </div>
+            }
 
-              <button
-                type="button"
-                (click)="sb.setActiveView('lobby')"
-                class="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition"
-                [class.bg-[#D4AF37]]="sb.room()?.active_view === 'lobby'"
-                [class.text-[#0F172A]]="sb.room()?.active_view === 'lobby'"
-                [class.bg-[#0F172A]/70]="sb.room()?.active_view !== 'lobby'"
-              >
-                🎄 Tela Inicial (Árvore & QR)
-              </button>
+            <!-- SELETOR RÁPIDO DO QUE APARECE NA TV (CONTROLE REMOTO 2x2 NO CELULAR) -->
+            <div class="mt-4 glass-card rounded-2xl p-3 space-y-2">
+              <div class="text-[11px] font-bold uppercase tracking-wider text-[#D4AF37] px-1">
+                📺 Controle Remoto da Tela da TV
+              </div>
 
-              <button
-                type="button"
-                (click)="sb.setActiveView('quiz')"
-                class="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition"
-                [class.bg-[#D4AF37]]="sb.room()?.active_view === 'quiz'"
-                [class.text-[#0F172A]]="sb.room()?.active_view === 'quiz'"
-                [class.bg-[#0F172A]/70]="sb.room()?.active_view !== 'quiz'"
-              >
-                ✝️ Quiz Bíblico
-              </button>
+              <div class="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                <button
+                  type="button"
+                  (click)="sb.setActiveView('lobby')"
+                  class="px-3 py-3 rounded-xl text-xs font-bold cursor-pointer transition text-center"
+                  [class.bg-[#D4AF37]]="sb.room()?.active_view === 'lobby'"
+                  [class.text-[#0F172A]]="sb.room()?.active_view === 'lobby'"
+                  [class.bg-[#0F172A]/70]="sb.room()?.active_view !== 'lobby'"
+                >
+                  🎄 Tela Inicial
+                </button>
 
-              <button
-                type="button"
-                (click)="sb.setActiveView('photos')"
-                class="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition"
-                [class.bg-[#D4AF37]]="sb.room()?.active_view === 'photos'"
-                [class.text-[#0F172A]]="sb.room()?.active_view === 'photos'"
-                [class.bg-[#0F172A]/70]="sb.room()?.active_view !== 'photos'"
-              >
-                📸 Mural de Fotos ({{ sb.approvedPhotos().length }})
-              </button>
+                <button
+                  type="button"
+                  (click)="sb.setActiveView('quiz')"
+                  class="px-3 py-3 rounded-xl text-xs font-bold cursor-pointer transition text-center"
+                  [class.bg-[#D4AF37]]="sb.room()?.active_view === 'quiz'"
+                  [class.text-[#0F172A]]="sb.room()?.active_view === 'quiz'"
+                  [class.bg-[#0F172A]/70]="sb.room()?.active_view !== 'quiz'"
+                >
+                  ✝️ Quiz Bíblico
+                </button>
 
-              <div class="ml-auto flex items-center gap-2">
+                <button
+                  type="button"
+                  (click)="sb.setActiveView('photos')"
+                  class="px-3 py-3 rounded-xl text-xs font-bold cursor-pointer transition text-center"
+                  [class.bg-[#D4AF37]]="sb.room()?.active_view === 'photos'"
+                  [class.text-[#0F172A]]="sb.room()?.active_view === 'photos'"
+                  [class.bg-[#0F172A]/70]="sb.room()?.active_view !== 'photos'"
+                >
+                  📸 Mural ({{ sb.approvedPhotos().length }})
+                </button>
+
                 @if (sb.room()?.active_view === 'midnight') {
                   <button
                     type="button"
                     (click)="sb.resetMidnight()"
-                    class="px-4 py-2 rounded-xl text-xs font-bold bg-slate-700 hover:bg-slate-600 cursor-pointer"
+                    class="px-3 py-3 rounded-xl text-xs font-bold bg-slate-700 hover:bg-slate-600 cursor-pointer text-center"
                   >
-                    ⏹️ Encerrar Meia-Noite
+                    ⏹️ Parar Meia-Noite
                   </button>
                 } @else {
                   <button
                     type="button"
                     (click)="sb.triggerMidnight()"
-                    class="px-4 py-2 rounded-xl text-xs font-extrabold bg-gradient-to-r from-[#991B1B] via-rose-700 to-[#D4AF37] text-[#FFFDF7] cursor-pointer shadow-lg hover:brightness-110 transition"
+                    class="px-3 py-3 rounded-xl text-xs font-extrabold bg-gradient-to-r from-[#991B1B] via-rose-700 to-[#D4AF37] text-[#FFFDF7] cursor-pointer shadow-lg hover:brightness-110 transition text-center"
                   >
-                    🔔 Testar / Disparar Meia-Noite (Sino de Belém)
+                    🔔 Meia-Noite!
                   </button>
                 }
               </div>
@@ -222,7 +261,7 @@ const ADMIN_AUTH_KEY = 'natal_conecta_admin_ok';
             @if (tab() === 'quiz') {
               <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <!-- Coluna Esquerda: Iniciar Nova Partida -->
-                <section class="lg:col-span-5 glass-card rounded-3xl p-6 space-y-5">
+                <section class="lg:col-span-5 glass-card rounded-3xl p-5 md:p-6 space-y-5 order-2 lg:order-1">
                   <div>
                     <h2 class="text-xl font-bold text-[#F5D77A]">🚀 Nova Partida do Quiz</h2>
                     <p class="text-xs text-[#FFFDF7]/70 mt-1">
@@ -321,8 +360,8 @@ const ADMIN_AUTH_KEY = 'natal_conecta_admin_ok';
                   </button>
                 </section>
 
-                <!-- Coluna Direita: Controle da Partida Ativa -->
-                <section class="lg:col-span-7 glass-gold rounded-3xl p-6 space-y-5">
+                <!-- Coluna Direita: Controle da Partida Ativa (Aparece no TOPO no celular!) -->
+                <section class="lg:col-span-7 glass-gold rounded-3xl p-5 md:p-6 space-y-5 order-1 lg:order-2">
                   <div class="flex items-center justify-between flex-wrap gap-2">
                     <h2 class="text-xl font-bold text-[#F5D77A]">🎙️ Controle Ao Vivo da Partida</h2>
                     @if (sb.activeGame(); as game) {
@@ -879,6 +918,9 @@ export class AdminComponent implements OnInit {
   readonly categories = QUESTION_CATEGORIES;
 
   readonly isAuthenticated = signal(false);
+  readonly showAdminQr = signal(false);
+  readonly adminQrDataUrl = signal('');
+  readonly adminUrl = signal('');
   pinInput = '';
   readonly pinError = signal<string | null>(null);
 
@@ -934,12 +976,33 @@ export class AdminComponent implements OnInit {
   });
 
   async ngOnInit(): Promise<void> {
-    if (sessionStorage.getItem(ADMIN_AUTH_KEY) === 'true') {
+    if (localStorage.getItem(ADMIN_AUTH_KEY) === 'true') {
       this.isAuthenticated.set(true);
     }
     if (this.sb.isConfigured()) {
       await this.loadRoom();
     }
+  }
+
+  async toggleAdminQr(): Promise<void> {
+    const next = !this.showAdminQr();
+    this.showAdminQr.set(next);
+    if (next && !this.adminQrDataUrl() && typeof window !== 'undefined') {
+      const url = `${window.location.origin}/admin`;
+      this.adminUrl.set(url);
+      const dataUrl = await QRCode.toDataURL(url, {
+        width: 280,
+        margin: 1,
+        color: { dark: '#0B3D2E', light: '#FFFDF7' },
+      });
+      this.adminQrDataUrl.set(dataUrl);
+    }
+  }
+
+  logout(): void {
+    localStorage.removeItem(ADMIN_AUTH_KEY);
+    this.isAuthenticated.set(false);
+    this.pinInput = '';
   }
 
   async onConfigured(): Promise<void> {
@@ -957,7 +1020,7 @@ export class AdminComponent implements OnInit {
   login(): void {
     const expected = this.sb.room()?.admin_pin || '2512';
     if (this.pinInput.trim() === expected) {
-      sessionStorage.setItem(ADMIN_AUTH_KEY, 'true');
+      localStorage.setItem(ADMIN_AUTH_KEY, 'true');
       this.isAuthenticated.set(true);
       this.pinError.set(null);
     } else {

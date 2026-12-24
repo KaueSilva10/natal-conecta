@@ -93,20 +93,55 @@ interface CountdownState {
               ⛶ Tela Cheia
             </button>
 
+            <button
+              type="button"
+              (click)="toggleAdminQr()"
+              class="px-3 py-2 rounded-xl glass-card text-xs font-semibold text-[#D4AF37] hover:border-[#D4AF37]/60 transition cursor-pointer"
+              title="Mostrar QR Code para abrir o Painel Admin no seu celular"
+            >
+              📱 Admin no Celular
+            </button>
             <a
               routerLink="/admin"
-              class="px-3 py-2 rounded-xl glass-card text-xs font-semibold text-[#D4AF37] hover:border-[#D4AF37]/60 transition"
+              class="px-3 py-2 rounded-xl glass-card text-xs font-semibold text-[#FFFDF7]/75 hover:border-[#D4AF37]/60 transition"
             >
               ⚙️ Admin
             </a>
-            <a
-              routerLink="/entrar"
-              class="px-3 py-2 rounded-xl glass-card text-xs font-semibold text-[#FFFDF7]/85 hover:border-[#FFFDF7]/40 transition"
-            >
-              📱 Celular
-            </a>
           </div>
         </header>
+
+        <!-- Modal Discreto: QR Code para abrir o Painel do Administrador no Celular -->
+        @if (showAdminQr()) {
+          <div
+            class="fixed inset-0 z-50 bg-[#0F172A]/80 backdrop-blur-md flex items-center justify-center p-4"
+            (click)="showAdminQr.set(false)"
+          >
+            <div
+              class="glass-gold max-w-sm w-full rounded-3xl p-6 text-center space-y-4 animate-pop-in"
+              (click)="$event.stopPropagation()"
+            >
+              <div class="text-lg font-extrabold text-[#F5D77A]">📱 Controle Admin no Celular</div>
+              <p class="text-xs text-[#FFFDF7]/80">
+                Escaneie com o <strong>seu celular</strong> para controlar o Quiz, o Mural e a Meia-Noite enquanto este notebook fica na TV!
+              </p>
+              <div class="inline-block bg-[#FFFDF7] p-3 rounded-2xl border-2 border-[#D4AF37]">
+                @if (adminQrDataUrl()) {
+                  <img [src]="adminQrDataUrl()" alt="QR Code Admin" class="w-48 h-48" />
+                }
+              </div>
+              <div class="text-xs text-[#FFFDF7]/85">
+                PIN do Admin: <strong class="text-[#F5D77A] text-sm">{{ sb.room()?.admin_pin || '2512' }}</strong>
+              </div>
+              <button
+                type="button"
+                (click)="showAdminQr.set(false)"
+                class="w-full py-2.5 rounded-xl bg-gradient-to-r from-[#F5D77A] to-[#D4AF37] text-[#0F172A] font-extrabold text-xs cursor-pointer"
+              >
+                Fechar e Voltar para a TV
+              </button>
+            </div>
+          </div>
+        }
 
         <!-- Conteúdo Principal por Modo Ativo -->
         <main class="relative z-30 flex-1 px-6 md:px-10 pb-8 flex flex-col justify-center">
@@ -891,6 +926,8 @@ export class TvComponent implements OnInit, OnDestroy {
 
   readonly qrDataUrl = signal<string>('');
   readonly joinUrl = signal<string>('');
+  readonly showAdminQr = signal(false);
+  readonly adminQrDataUrl = signal<string>('');
   readonly countdown = signal<CountdownState>({
     days: 0,
     hours: '00',
@@ -1143,6 +1180,24 @@ export class TvComponent implements OnInit, OnDestroy {
       }
     } else {
       this.audio.toggleMute();
+    }
+  }
+
+  async toggleAdminQr(): Promise<void> {
+    const next = !this.showAdminQr();
+    this.showAdminQr.set(next);
+    if (next && !this.adminQrDataUrl() && typeof window !== 'undefined') {
+      const url = `${window.location.origin}/admin`;
+      try {
+        const dataUrl = await QRCode.toDataURL(url, {
+          width: 300,
+          margin: 1,
+          color: { dark: '#0B3D2E', light: '#FFFDF7' },
+        });
+        this.adminQrDataUrl.set(dataUrl);
+      } catch {
+        // ignora
+      }
     }
   }
 
